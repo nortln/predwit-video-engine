@@ -1,0 +1,9 @@
+.env
+output/videos/
+output/temp/
+output/logs/
+models/
+__pycache__/
+*.pyc
+remotion/node_modules/
+remotion/dist/

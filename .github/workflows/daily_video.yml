@@ -1,0 +1,125 @@
+name: Predwit Daily TikTok Video Engine
+
+on:
+  # 1. Scheduled run: Daily at 08:00 UTC (09:00 AM WAT / Lagos)
+  schedule:
+    - cron: '0 8 * * *'
+
+  # 2. Manual trigger from GitHub UI or GitHub Mobile App
+  workflow_dispatch:
+    inputs:
+      daily_limit:
+        description: 'Number of videos to generate & send today'
+        type: string
+        default: '1'
+      platforms:
+        description: 'Export platforms (tiktok or tiktok,youtube_shorts)'
+        type: string
+        default: 'tiktok'
+      test_telegram:
+        description: 'Only send a Telegram test message (skip rendering)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  produce-and-deliver:
+    name: Render Daily Video & Send to Telegram
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+          cache-dependency-path: 'requirements.txt'
+
+      - name: Install Python Dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Test Telegram Only (if requested)
+        if: ${{ github.event.inputs.test_telegram == 'true' }}
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python scripts/run_daily.py --test-telegram
+
+      - name: Install FFmpeg & Remotion Chromium System Dependencies
+        if: ${{ github.event.inputs.test_telegram != 'true' }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg libnss3 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libpango-1.0-0 libcairo2
+          sudo apt-get install -y libasound2t64 || sudo apt-get install -y libasound2 || true
+
+      - name: Set up Node.js 20
+        if: ${{ github.event.inputs.test_telegram != 'true' }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: 'remotion/package-lock.json'
+
+      - name: Install Remotion Dependencies & Browser
+        if: ${{ github.event.inputs.test_telegram != 'true' }}
+        working-directory: remotion
+        run: |
+          npm ci
+          npx remotion browser ensure
+
+      - name: Generate Daily Videos & Deliver to Telegram
+        if: ${{ github.event.inputs.test_telegram != 'true' }}
+        env:
+          GROQ_API_KEYS: ${{ secrets.GROQ_API_KEYS }}
+          GROQ_MODEL: ${{ secrets.GROQ_MODEL || 'llama-3.3-70b-versatile' }}
+          FALLBACK_GROQ_MODELS: ${{ secrets.FALLBACK_GROQ_MODELS || 'llama-3.1-8b-instant,qwen/qwen3-32b' }}
+          PREDWIT_API_BASE: ${{ secrets.PREDWIT_API_BASE || 'https://predwit.xyz/api' }}
+          PREDWIT_API_TOKEN: ${{ secrets.PREDWIT_API_TOKEN }}
+          PREDWIT_USE_DJANGO_ORM: 'false'
+          TTS_PRIMARY: 'edge'
+          REMOTION_CONCURRENCY: '2'
+          REMOTION_GL: 'swangle'
+          FFMPEG_PRESET: 'veryfast'
+          FFMPEG_CRF: '22'
+          EXPORT_PLATFORMS: ${{ github.event.inputs.platforms || 'tiktok' }}
+          DAILY_GENERATION_LIMIT: ${{ github.event.inputs.daily_limit || '1' }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TELEGRAM_AUTO_SEND: 'true'
+        run: |
+          python scripts/run_daily.py --limit "${DAILY_GENERATION_LIMIT}" --platforms "${EXPORT_PLATFORMS}"
+
+      - name: Persist Deduplication Database
+        if: ${{ always() && github.event.inputs.test_telegram != 'true' }}
+        run: |
+          if [ -f output/predwit_video_engine.db ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "github-actions[bot]@users.noreply.github.com"
+            git add -f output/predwit_video_engine.db
+            if git diff --staged --quiet; then
+              echo "No database changes detected."
+            else
+              git commit -m "chore(db): sync video engine state [skip ci]"
+              git pull --rebase origin main || true
+              git push origin main
+            fi
+          fi
+
+      - name: Upload Rendered Videos Backup (7-day retention)
+        if: ${{ always() && github.event.inputs.test_telegram != 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: predwit-videos-${{ github.run_id }}
+          path: output/videos/
+          retention-days: 7
+          if-no-files-found: ignore

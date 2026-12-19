@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Predwit Viral Content Engine</title>
+  <style>
+    :root {
+      --bg: #080b0e;
+      --card: #11161d;
+      --border: rgba(255, 255, 255, 0.1);
+      --accent: #00e676;
+      --accent-dim: rgba(0, 230, 118, 0.14);
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --danger: #ef4444;
+      --warn: #f59e0b;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; font-family: Inter, system-ui, sans-serif;
+      background: var(--bg); color: var(--text);
+    }
+    header {
+      display: flex; justify-content: space-between; align-items: center;
+      padding: 18px 28px; border-bottom: 1px solid var(--border);
+      background: #0c1015; position: sticky; top: 0; z-index: 10;
+    }
+    .brand { display: flex; align-items: center; gap: 12px; font-weight: 800; letter-spacing: 1px; }
+    .dot { width: 10px; height: 10px; border-radius: 99px; background: var(--accent); box-shadow: 0 0 12px var(--accent); }
+    .tabs { display: flex; gap: 10px; }
+    button {
+      background: var(--card); color: var(--text); border: 1px solid var(--border);
+      padding: 8px 14px; border-radius: 10px; cursor: pointer; font-weight: 600;
+    }
+    button.primary { background: var(--accent); color: #04120a; border: none; }
+    button.danger { background: rgba(239,68,68,0.16); color: #fca5a5; border-color: rgba(239,68,68,0.4); }
+    main { max-width: 1280px; margin: 24px auto; padding: 0 24px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 20px; }
+    .card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 16px;
+      padding: 18px; display: flex; flex-direction: column; gap: 12px;
+    }
+    .badge {
+      display: inline-block; padding: 4px 10px; border-radius: 99px;
+      font-size: 12px; font-weight: 700; background: var(--accent-dim); color: var(--accent);
+    }
+    .badge.warn { background: rgba(245,158,11,0.16); color: var(--warn); }
+    .badge.err { background: rgba(239,68,68,0.16); color: #fca5a5; }
+    video { width: 100%; max-height: 420px; border-radius: 12px; background: #000; }
+    input, textarea {
+      width: 100%; background: #0a0d12; color: var(--text);
+      border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font-family: inherit;
+    }
+    .hidden { display: none; }
+    table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    th, td { text-align: left; padding: 10px; border-bottom: 1px solid var(--border); }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand"><div class="dot"></div> PREDWIT <span class="badge">CONTENT ENGINE</span></div>
+    <div class="tabs">
+      <button onclick="showTab('queue')" class="primary">Review Queue</button>
+      <button onclick="showTab('analytics')">Analytics</button>
+      <button onclick="showTab('settings')">Settings</button>
+      <button onclick="showTab('logs')">Logs</button>
+      <button id="tiktok-auth-btn" onclick="connectTikTok()">Connect TikTok</button>
+      <button onclick="runDaily()" class="primary">Run Daily Job</button>
+    </div>
+  </header>
+  <main>
+    <section id="tab-queue"><div id="jobs-grid" class="grid"></div></section>
+    <section id="tab-analytics" class="hidden">
+      <div class="card">
+        <h3>Performance Learning Insights</h3>
+        <pre id="insights-box" style="color: var(--accent); overflow:auto;"></pre>
+      </div>
+    </section>
+    <section id="tab-settings" class="hidden">
+      <div class="card" style="max-width:520px;">
+        <h3>Daily Automation Settings</h3>
+        <label>Daily Video Limit <input id="cfg-limit" type="number" min="1" max="20" /></label>
+        <label>Enabled Sports (comma-separated) <input id="cfg-sports" /></label>
+        <label>Enabled Formats (comma-separated) <input id="cfg-formats" /></label>
+        <label style="display:flex;align-items:center;gap:8px;">
+          <input id="cfg-auto-tt" type="checkbox" style="width:auto;" /> Auto-publish clean videos to TikTok
+        </label>
+        <label>TikTok Publish Mode (direct | inbox) <input id="cfg-tt-mode" /></label>
+        <button class="primary" onclick="saveSettings()">Save Settings</button>
+      </div>
+    </section>
+    <section id="tab-logs" class="hidden">
+      <div class="card">
+        <h3>Production Logs</h3>
+        <table><thead><tr><th>Time</th><th>Level</th><th>Stage</th><th>Message</th></tr></thead><tbody id="logs-body"></tbody></table>
+      </div>
+    </section>
+  </main>
+  <script>
+    function showTab(name) {
+      for (const t of ['queue','analytics','settings','logs']) {
+        document.getElementById('tab-' + t).classList.toggle('hidden', t !== name);
+      }
+      if (name === 'analytics') loadAnalytics();
+      if (name === 'settings') loadSettings();
+      if (name === 'logs') loadLogs();
+    }
+    async function loadJobs() {
+      const res = await fetch('/api/jobs');
+      const data = await res.json();
+      const grid = document.getElementById('jobs-grid');
+      grid.innerHTML = '';
+      for (const j of data.jobs) {
+        const meta = j.metadata || {};
+        const tt = meta.tiktok || {};
+        const yt = meta.youtube_shorts || {};
+        const card = document.createElement('div');
+        card.className = 'card';
+        card.innerHTML = `
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <span class="badge">${j.format_type}</span>
+            <span class="badge ${j.status === 'FAILED' ? 'err' : (j.review_status === 'PENDING' ? 'warn' : '')}">${j.status} / ${j.review_status}</span>
+          </div>
+          <strong>${j.title}</strong>
+          <small style="color:var(--muted)">Date: ${j.run_date} • Sport: ${j.sport} • Score: ${j.score} • ${j.duration_sec || '-'}s</small>
+          ${j.status === 'COMPLETED' ? `<video controls src="/api/jobs/${j.id}/video"></video>` : ''}
+          ${j.error_message ? `<div style="color:#fca5a5;font-size:13px;">${j.error_message}</div>` : ''}
+          <label style="font-size:12px;color:var(--muted)">TikTok Caption
+            <input id="tt-${j.id}" value="${(tt.title || '').replace(/"/g, '&quot;')}" />
+          </label>
+          <label style="font-size:12px;color:var(--muted)">YouTube Title
+            <input id="yt-${j.id}" value="${(yt.title || '').replace(/"/g, '&quot;')}" />
+          </label>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="primary" onclick="reviewJob(${j.id}, 'APPROVED')">Approve</button>
+            <button class="danger" onclick="reviewJob(${j.id}, 'REJECTED')">Reject</button>
+            <button onclick="regenerateJob(${j.id})">Regenerate</button>
+            ${j.review_status === 'APPROVED' && j.video_tiktok_path ? `<button onclick="publishTikTok(${j.id}, 'direct')">Publish Direct to TikTok</button><button onclick="publishTikTok(${j.id}, 'inbox')">Send to Drafts</button>` : ''}
+          </div>
+          ${j.tiktok_publish_status && j.tiktok_publish_status !== 'UNPUBLISHED' ? `<small style="color:var(--accent)">TikTok: ${j.tiktok_publish_status} (${j.tiktok_publish_id || ''})</small>` : ''}
+        `;
+        grid.appendChild(card);
+      }
+    }
+    async function reviewJob(id, status) {
+      await fetch(`/api/jobs/${id}/review`, {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          review_status: status,
+          tiktok_title: document.getElementById(`tt-${id}`).value,
+          youtube_title: document.getElementById(`yt-${id}`).value,
+        })
+      });
+      loadJobs();
+    }
+    async function regenerateJob(id) {
+      await fetch(`/api/jobs/${id}/regenerate`, { method: 'POST' });
+      loadJobs();
+    }
+    async function runDaily() {
+      await fetch('/api/run-daily', { method: 'POST' });
+      loadJobs();
+    }
+    async function loadAnalytics() {
+      const res = await fetch('/api/analytics');
+      const data = await res.json();
+      document.getElementById('insights-box').textContent = JSON.stringify(data.insights, null, 2);
+    }
+    async function loadSettings() {
+      const s = await (await fetch('/api/settings')).json();
+      document.getElementById('cfg-limit').value = s.daily_limit || 4;
+      document.getElementById('cfg-sports').value = (s.enabled_sports || []).join(', ');
+      document.getElementById('cfg-formats').value = (s.enabled_formats || []).join(', ');
+      document.getElementById('cfg-auto-tt').checked = Boolean(s.auto_publish_tiktok);
+      document.getElementById('cfg-tt-mode').value = s.tiktok_publish_mode || 'direct';
+    }
+    async function saveSettings() {
+      await fetch('/api/settings', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          daily_limit: Number(document.getElementById('cfg-limit').value),
+          enabled_sports: document.getElementById('cfg-sports').value.split(',').map(x=>x.trim()).filter(Boolean),
+          enabled_formats: document.getElementById('cfg-formats').value.split(',').map(x=>x.trim()).filter(Boolean),
+          auto_publish_tiktok: document.getElementById('cfg-auto-tt').checked,
+          tiktok_publish_mode: document.getElementById('cfg-tt-mode').value.trim() || 'direct',
+        })
+      });
+      alert('Settings saved.');
+    }
+    async function loadLogs() {
+      const data = await (await fetch('/api/logs')).json();
+      document.getElementById('logs-body').innerHTML = data.logs.map(l =>
+        `<tr><td>${l.created_at}</td><td>${l.level}</td><td>${l.stage}</td><td>${l.message}</td></tr>`
+      ).join('');
+    }
+    async function refreshTikTokStatus() {
+      const st = await (await fetch('/api/tiktok/status')).json();
+      const btn = document.getElementById('tiktok-auth-btn');
+      if (st.connected) {
+        btn.textContent = 'TikTok Connected';
+        btn.style.borderColor = 'var(--accent)';
+        btn.style.color = 'var(--accent)';
+      } else if (!st.configured) {
+        btn.textContent = 'TikTok (Add Keys in .env)';
+      }
+    }
+    function connectTikTok() {
+      window.location.href = '/api/tiktok/auth';
+    }
+    async function publishTikTok(id, mode) {
+      const res = await fetch(`/api/jobs/${id}/publish-tiktok`, {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          mode,
+          privacy_level: mode === 'direct' ? 'PUBLIC_TO_EVERYONE' : 'SELF_ONLY',
+        })
+      });
+      const data = await res.json();
+      if (!res.ok) alert(data.detail || 'Publish failed');
+      else alert(`Uploaded to TikTok (${data.status}): ${data.publish_id}`);
+      loadJobs();
+    }
+    refreshTikTokStatus();
+    loadJobs();
+  </script>
+</body>
+</html>
